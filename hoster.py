@@ -41,6 +41,7 @@ def main():
 
     args = parse_args()
     global hosts_path
+    global hosts
     hosts_path = args.file
     iptables_path = args.iptables_path
 
@@ -49,9 +50,14 @@ def main():
     #get running containers
     for c in dockerClient.containers(quiet=True, all=False):
         container_id = c["Id"]
-        container = get_container_data(dockerClient, container_id)
+        try:
+            container = get_container_data(dockerClient, container_id)
+        except:
+            print(f"Failed to get data for container: {container_id}")
+            raise
         hosts[container_id] = container
 
+    print(f"Hosts: {hosts}")
     update_hosts_file()
     update_iptables_file()
     update_traefik_certs()
@@ -97,7 +103,8 @@ def get_container_data(dockerClient, container_id):
     info = dockerClient.inspect_container(container_id)
     container_hostname = info["Config"]["Hostname"]
     container_name = info["Name"].strip("/")
-    container_ip = info["NetworkSettings"]["IPAddress"]
+    networks =list(info["NetworkSettings"]['Networks'].values())
+    container_ip = networks[0]["IPAddress"]
     if info["Config"]["Domainname"]:
         container_hostname = container_hostname + "." + info["Config"]["Domainname"]
     if has_traefik_label(info):
@@ -114,7 +121,7 @@ def get_container_data(dockerClient, container_id):
             iptables_rules.add(f"-A OUTPUT -s {gateway} -o {interface} -j DROP")
             continue
         
-        if not values["Aliases"]: 
+        if not values["Aliases"]:
             continue
 
         result.append({
@@ -138,7 +145,7 @@ def update_hosts_file():
     for id,addresses in hosts.items():
         for addr in addresses:
             if addr['name'] == 'traefik':
-                addr['domains'] |= traefik_hosts
+                addr['domains'] = set(addr['domains']) | traefik_hosts
             print("ip: %s domains: %s" % (addr["ip"], addr["domains"]))
 
     #read all the lines of thge original file
@@ -162,7 +169,8 @@ def update_hosts_file():
         
         for id, addresses in hosts.items():
             for addr in addresses:
-                lines.append("%s    %s\n"%(addr["ip"],"   ".join(addr["domains"])))
+                if addr['name'] not in traefik_hosts:
+                    lines.append("%s    %s\n"%(addr["ip"],"   ".join(addr["domains"])))
         
         lines.append("#-----Do-not-add-hosts-after-this-line-----\n\n")
 
